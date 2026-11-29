@@ -17,6 +17,7 @@ import streamlit as st
 from bt import data as D
 from bt import f0 as F
 from bt import gauges as G
+from bt import trend as T
 
 TICKER = "00631L"
 BENCH = "TAIEX"
@@ -54,10 +55,12 @@ def tx_year(year, token):
 # ---------- 計算結果 ----------
 @st.cache_data(show_spinner=False, ttl=TTL_DATA)
 def signal_core(token):
-    """00631L 日K（已還原）、F0 訊號表、提示訊息。這兩份資料失敗時整頁無法顯示。"""
+    """00631L 日K（已還原）、合併訊號表（N 值或加權指數 200 日線）、提示訊息、指數是否已更新到最新。
+    三份資料（00631L、台指期、加權指數）任一失敗，整頁都無法顯示訊號。"""
     price, notes = D.prepare_price(price_raw(TICKER, token), TICKER)
-    sig = F.compute_f0(F.fetch_tx(token, fetch_year=tx_year))
-    return price, sig, notes
+    taiex = D.prepare_price(price_raw(BENCH, token), BENCH)[0]
+    f0 = F.compute_f0(F.fetch_tx(token, fetch_year=tx_year))
+    return price, T.combine(f0, taiex), notes, T.index_is_current(f0.dropna(subset=["N"]), taiex)
 
 
 @st.cache_data(show_spinner=False, ttl=TTL_DATA)
