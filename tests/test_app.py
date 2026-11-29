@@ -16,7 +16,7 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from bt import costs, f0 as F, finmind, gauges as G  # noqa: E402
+from bt import costs, f0 as F, finmind, gauges as G, trend as T  # noqa: E402
 
 TOKEN = "TEST_SECRET_TOKEN_123"
 
@@ -120,7 +120,7 @@ def test_costs_are_30pct_discount_no_slippage():
 
 
 def test_bt_does_not_import_streamlit():
-    for name in ("data", "f0", "finmind", "gauges", "costs", "audit2", "indicators"):
+    for name in ("data", "f0", "finmind", "gauges", "costs", "audit2", "indicators", "trend"):
         src = (ROOT / "bt" / f"{name}.py").read_text(encoding="utf-8")
         assert "import streamlit" not in src, name
 
@@ -141,6 +141,38 @@ def test_turning_month_uses_two_previous_complete_months():
     n = F.turning_month(d)
     assert np.isnan(n.loc["2024-02-01"])                 # 2 月只有 1 個完整前月
     assert n.loc["2024-03-01"] == pytest.approx((130 + 80) / 2)
+
+
+def test_ma_state_rules():
+    # 2 日均線：10, 20 → 20 在均線 15 之上(1)；再平盤 20 → 收盤＝均線，維持前一天(1)；跌到 5 → 之下(0)
+    close = pd.Series([10.0, 20.0, 20.0, 5.0, 5.0], index=pd.bdate_range("2024-01-01", periods=5))
+    state, ma = T.ma_state(close, 2)
+    assert state.tolist() == [0, 1, 1, 0, 0]             # 第 1 天均線還沒形成＝0；第 5 天平盤，維持 0
+    assert ma.iloc[0] != ma.iloc[0]                      # 第 1 天均線是 NaN
+
+
+def test_combine_is_or_of_f0_and_index():
+    idx = pd.bdate_range("2024-01-01", periods=6)
+    sig = pd.DataFrame({"Close": 100.0, "N": 100.0, "Gap": 0.0, "Target": [1, 1, 0, 0, 0, 1.0]}, index=idx)
+    before = sig.copy()
+    # 指數：前 3 天在均線上（看多），後 3 天在均線下（看空）。用 2 日均線造出來
+    taiex = pd.DataFrame({"Close": [10, 12, 14, 8, 6, 4.0]}, index=idx)
+    out = T.combine(sig, taiex, n=2)
+    pd.testing.assert_frame_equal(sig, before)           # 不改動傳進來的表
+    assert out["F0"].tolist() == [1, 1, 0, 0, 0, 1]      # 原本的訊號保留
+    assert out["IdxState"].tolist() == [0, 1, 1, 0, 0, 0]
+    assert out["Target"].tolist() == [1, 1, 1, 0, 0, 1]  # 任一看多就持有
+    assert {"IdxClose", "MA200", "IdxGap"} <= set(out.columns)
+
+
+def test_combine_carries_index_state_when_index_is_late():
+    idx = pd.bdate_range("2024-01-01", periods=4)
+    sig = pd.DataFrame({"Close": 100.0, "N": 100.0, "Gap": 0.0, "Target": 0.0}, index=idx)
+    taiex = pd.DataFrame({"Close": [10, 12, 14.0]}, index=idx[:3])           # 指數少最後一天
+    out = T.combine(sig, taiex, n=2)
+    assert out["IdxState"].iat[-1] == out["IdxState"].iat[-2] == 1
+    assert not T.index_is_current(sig, taiex)
+    assert T.index_is_current(sig.iloc[:3], taiex)
 
 
 def test_closed_year_rule():
@@ -164,7 +196,7 @@ def test_app_runs(fake_finmind):
     at.run()
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
-    assert len(at.metric) == 3
+    assert len(at.metric) == 6                          # 轉折 3 個＋加權指數 200 日線 3 個
     for v in ["近 3 個月", "上市以來"]:                  # 切換圖表區間
         at.button_group[0].set_value(v).run()
         assert not at.exception

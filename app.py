@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """00631L Signal：00631L 的進出場訊號、K 線與兩個指標圖（整個網站只有這一頁）。
 
-判斷邏輯在 bt/f0.py；指標資料在 bt/gauges.py；快取在 ui/cache.py；這個檔案只負責介面。
+判斷邏輯在 bt/f0.py（當月轉折）與 bt/trend.py（加權指數 200 日線、合併訊號）；指標資料在 bt/gauges.py；
+快取在 ui/cache.py；這個檔案只負責介面。
 """
 import json
 
@@ -94,6 +95,7 @@ LOD_CHAIN = {"D": [("D", 600), ("W", 2000), ("M", None)],
              "W": [("W", 800), ("M", None)],
              "M": [("M", None)]}
 TX_NAME_COLOR = "#FF9800"                 # 當月轉折：橘色階梯線
+MA_COLOR = "#29B6F6"                      # 加權指數 200 日線：藍色
 
 
 def _key(index, lv):
@@ -142,6 +144,7 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
     tkey = _key(t.index, tf)
     tbars = _ohlc(t, tkey).reindex(bars.index)
     tn = t["N"].groupby(tkey).last().reindex(bars.index)
+    tma = (t["MA200"] if "MA200" in t else pd.Series(np.nan, index=t.index)).groupby(tkey).last().reindex(bars.index)
     g = gauge.groupby(_key(gauge.index, tf)).last().reindex(bars.index) if len(gauge) else \
         pd.DataFrame(index=bars.index, columns=["DIF", "DIF_HI", "DIF_LO"], dtype=float)
     if len(g5):
@@ -206,6 +209,7 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
             increasing=dict(line=dict(color=txt, width=1), fillcolor="rgba(0,0,0,0)"),
             decreasing=dict(line=dict(color=txt, width=1), fillcolor=txt)), row=3, col=1)
     lines(tn, 3, line=dict(color=TX_NAME_COLOR, width=1.5, shape="hv"))
+    lines(tma, 3, line=dict(color=MA_COLOR, width=1.5), connectgaps=False)       # 加權指數 200 日線（週線、月線取該期最後一天的值）
     # 風險指標（第 4 張）
     lines(g["DIF"], 4, line=dict(color="#e0b84a", width=1.3))
     for col in ("DIF_HI", "DIF_LO"):
@@ -239,7 +243,7 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
         "d": labels,
         "o": _clean(bars["Open"]), "h": _clean(bars["High"]), "l": _clean(bars["Low"]), "c": _clean(bars["Close"]),
         "to": _clean(tbars["Open"], 0), "th": _clean(tbars["High"], 0), "tl": _clean(tbars["Low"], 0),
-        "tc": _clean(tbars["Close"], 0), "n": _clean(tn, 0),
+        "tc": _clean(tbars["Close"], 0), "n": _clean(tn, 0), "ma": _clean(tma, 0),
         "dif": _clean(g["DIF"], 0), "hi": _clean(g["DIF_HI"], 0), "lo": _clean(g["DIF_LO"], 0),
         "g5": _clean(r["g5_close"]),
         "lay": {"names": [TF_NAME[lv] for lv, _ in chain], "max": [mx for _, mx in chain], "k3": k3, "cur": level,
@@ -256,7 +260,8 @@ CHART_HTML = """
 #box {position:relative}
 #box.touch, #box.touch * {touch-action: pan-y !important}
 .ov {position:absolute;pointer-events:none;z-index:5}
-.lbl {font:12px 'Source Sans Pro',sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
+.lbl {font:12px/1.3 'Source Sans Pro',sans-serif;font-variant-numeric:tabular-nums}
+#l2, #l3, #l4 {transform:translateY(-100%)}      /* 手機上文字太長會換行，往上長，不蓋到圖 */
 #vline {top:0;width:0;border-left:1px dotted;display:none}
 .dtag {font:11px 'Source Sans Pro',sans-serif;padding:1px 5px;border-radius:3px;display:none;transform:translateX(-50%);white-space:nowrap;font-variant-numeric:tabular-nums}
 </style>
@@ -281,8 +286,8 @@ function size() {
 function place() {            // 依目前圖表尺寸擺好標籤與十字線的位置（縮放視窗時也會重算）
   var s = size();
   [2, 3, 4].forEach(function (r) {
-    L[r].style.left = s.l + "px";
-    L[r].style.top = (s.t + (1 - D.dom[r][1]) * s.h - 18) + "px";
+    L[r].style.left = s.l + "px"; L[r].style.maxWidth = s.w + "px";
+    L[r].style.top = (s.t + (1 - D.dom[r][1]) * s.h - 3) + "px";
   });
   L[1].style.left = (s.l + 6) + "px"; L[1].style.top = (s.t + 4) + "px";
   vline.style.top = s.t + "px"; vline.style.height = s.h + "px";
@@ -304,7 +309,8 @@ function show(i) {
     '　收 <span style="color:' + col + '">' + f(D.c[i], 2) + '（' + (chg >= 0 ? "+" : "") + f(chg, 2) + '%）</span>';
   L[2].textContent = "風控指標　" + (D.g5[i] === null ? "—" : f(D.g5[i], 2));
   L[3].textContent = "台指期　開 " + f(D.to[i], 0) + "　高 " + f(D.th[i], 0) + "　低 " + f(D.tl[i], 0) +
-                     "　收 " + f(D.tc[i], 0) + "　｜　當月轉折（橘）" + f(D.n[i], 0);
+                     "　收 " + f(D.tc[i], 0) + "　｜　當月轉折（橘）" + f(D.n[i], 0) +
+                     "　200 日線（藍）" + f(D.ma[i], 0);
   L[4].textContent = "風險指標　" + f(D.dif[i], 0);
 }
 // 滑鼠位置 → 第幾根 K 棒：直接用橫軸換算（Plotly 內建的滑鼠提示已關閉，它對 3,000 根 K 棒非常耗時）
@@ -402,7 +408,7 @@ function span(arrs, a, b) {
 function yFit(r0, r1) {        // 回傳三張圖貼合 [r0, r1] 這段可見資料的縱軸範圍
   var n = D.d.length, a = Math.max(0, Math.ceil(r0)), b = Math.min(n - 1, Math.floor(r1)), u = {};
   if (b < a) return u;
-  var y1 = span([D.l, D.h], a, b), y3 = span([D.tl, D.th, D.n], a, b), y4 = span([D.dif, D.hi, D.lo], a, b);
+  var y1 = span([D.l, D.h], a, b), y3 = span([D.tl, D.th, D.n, D.ma], a, b), y4 = span([D.dif, D.hi, D.lo], a, b);
   if (y1) { y1[0] = Math.min(y1[0], y1[0] * 0.985); u["yaxis.range"] = y1; }   // 留位置給買賣三角形
   if (y3) u["yaxis3.range"] = y3;                                                  // 風控指標（第 2 張）固定 10～90
   if (y4) u["yaxis4.range"] = y4;
@@ -453,6 +459,8 @@ function applyTheme() {
     u["xaxis" + k + ".tickfont.color"] = col; u["xaxis" + k + ".gridcolor"] = grid;
     u["yaxis" + k + ".tickfont.color"] = col; u["yaxis" + k + ".gridcolor"] = grid;
   });
+  var narrow = gd.clientWidth < 560;      // 手機寬度：日期刻度減少，避免互相重疊
+  ["", "2", "3", "4"].forEach(function (k) { u["xaxis" + k + ".nticks"] = narrow ? 4 : 8; });
   if (TOUCH) u["dragmode"] = false;   // 手機：一指不拖曳圖表（才能上下捲動網頁），改用兩指平移
   var panel = lum > 128 ? "rgba(30,30,30,0.92)" : "rgba(255,255,255,0.95)";
   [1, 2, 3, 4].forEach(function (r) { T[r].style.color = col; T[r].style.background = panel; T[r].style.border = "1px solid " + grid; });
@@ -493,7 +501,7 @@ if not token:
 # ---------- 主要資料（失敗就無法顯示訊號）----------
 try:
     with st.spinner("正在取得資料並計算訊號…"):
-        price, sig, notes = UC.signal_core(token)
+        price, sig, notes, idx_ok = UC.signal_core(token)
 except Exception as e:
     st.error(f"資料取得失敗：{safe_message(e)}")
     st.caption("可能是網路、FinMind 服務或 Token 額度問題。請稍後按右上角的「重新取得最新資料」。")
@@ -530,7 +538,8 @@ p["Exit"] = (hold.diff().fillna(0) < 0)
 title, accent = describe_state(sig)
 r_, g_, b_ = int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16)
 last_tx = sig.index[-1]
-provisional = last_tx == pd.Timestamp(D.today_tw())
+tx_today = last_tx == pd.Timestamp(D.today_tw())
+provisional = tx_today or not idx_ok
 state_html = f'{title}<span class="tag">暫定</span>' if provisional else title
 st.markdown(f"""
 <div class="signal-card" style="--accent: {accent}; --tint: rgba({r_}, {g_}, {b_}, 0.16);">
@@ -542,12 +551,24 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 if provisional:
-    st.caption(f"暫定：台指期 {last_tx:%Y-%m-%d} 的結算價是今天剛取得的，可能還沒定案，正式訊號以隔天早上的資料為準。")
+    why = []
+    if tx_today:
+        why.append(f"台指期 {last_tx:%Y-%m-%d} 的結算價是今天剛取得的，可能還沒定案")
+    if not idx_ok:
+        why.append("加權指數還沒更新到這一天，200 日線沿用前一個交易日的狀態")
+    st.caption("暫定：" + "；".join(why) + "。正式訊號以隔天早上的資料為準。")
+n_ok, ma_ok = sig["F0"].iat[-1] > 0, sig["IdxState"].iat[-1] > 0
+st.caption(f"持有條件（任一成立就持有，兩個都不成立才空手）：台指期在當月轉折之上［{'成立' if n_ok else '不成立'}］；"
+           f"加權指數在 200 日線之上［{'成立' if ma_ok else '不成立'}］。")
 
 c1, c2, c3 = st.columns(3)
 c1.metric("台指期收盤（結算價）", f"{sig['Close'].iat[-1]:,.0f}")
 c2.metric("當月轉折", f"{sig['N'].iat[-1]:,.0f}")
-c3.metric("距離轉折", f"{sig['Gap'].iat[-1]:+.2f}%", "在轉折之上" if sig["Target"].iat[-1] > 0 else "在轉折之下",
+c3.metric("距離轉折", f"{sig['Gap'].iat[-1]:+.2f}%", "在轉折之上" if n_ok else "在轉折之下", delta_color="off")
+d1, d2, d3 = st.columns(3)
+d1.metric("加權指數收盤", f"{sig['IdxClose'].iat[-1]:,.0f}")
+d2.metric("加權指數 200 日線", f"{sig['MA200'].iat[-1]:,.0f}")
+d3.metric("距離 200 日線", f"{sig['IdxGap'].iat[-1]:+.2f}%", "在 200 日線之上" if ma_ok else "在 200 日線之下",
           delta_color="off")
 
 
@@ -626,10 +647,12 @@ st.divider()
 with st.expander("說明"):
     st.markdown(f"""
 - 資料來源：FinMind（台指期逐日結算價、00631L 與加權指數日 K）。00631L 只做分割還原，不配息。
-- 訊號在台指期收盤後判定，下一個交易日 00631L 開盤成交；只做多、全額進出。
+- 策略：「台指期收盤在當月轉折之上」**或**「加權指數收盤在 200 日線之上」，任一成立就持有 00631L，兩個都不成立才空手。
+  200 日線算在加權指數上，不是算在 00631L 上。
+- 訊號在收盤後判定，下一個交易日 00631L 開盤成交；只做多、全額進出。
 - 成本：{costs.describe()}。績效已扣成本，空手時現金不計利息。
 - 資料每 2 小時自動更新；已結束年份的台指期資料長期保存，不重複下載。
 - K 線底色：淺紅＝該次交易獲利，淺綠＝虧損（持有中以最新收盤價計）。黃色三角＝買進，藍色三角＝賣出。
-- 圖表由上而下：00631L K 線、風控指標、台指期 K 線（漲空心、跌實心）＋當月轉折（橘色階梯線）、風險指標。四張圖共用橫軸，可切換日線／週線／月線；滑鼠移上去時，四張圖會同時出現垂直虛線與日期。
+- 圖表由上而下：00631L K 線、風控指標、台指期 K 線（漲空心、跌實心）＋當月轉折（橘色階梯線）＋加權指數 200 日線（藍線；週線、月線取該期最後一天的值）、風險指標。四張圖共用橫軸，可切換日線／週線／月線；滑鼠移上去時，四張圖會同時出現垂直虛線與日期。
 - 風險指標、風控指標為參考指標，僅供對照，不構成投資建議。
 """)
