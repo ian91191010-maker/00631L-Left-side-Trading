@@ -25,8 +25,8 @@ UP, DOWN = "#ef5350", "#26a69a"           # 紅漲綠跌
 PROFIT_FILL = "rgba(239, 83, 80, 0.14)"   # 獲利：淺紅
 LOSS_FILL = "rgba(38, 166, 154, 0.16)"    # 虧損：淺綠
 SPLIT_DATE = "2020-10-30"                 # 績效對照的前後段分界
-ROW_HEIGHTS = [0.38, 0.15, 0.28, 0.19]   # 00631L K 線、風控指標、台指期 K 線、風險指標
-CHART_HEIGHT = 1120
+ROW_HEIGHTS = [0.30, 0.12, 0.22, 0.22, 0.14]   # 00631L K 線、風控指標、加權指數 K 線、台指期 K 線、風險指標
+CHART_HEIGHT = 1380
 
 PAGE_CSS = """
 <style>
@@ -44,6 +44,13 @@ PAGE_CSS = """
 .signal-card .tag {font-size: 1rem; font-weight: 600; margin-left: 10px; padding: 2px 8px;
                    border-radius: 6px; border: 1px solid currentColor; opacity: 0.7; vertical-align: middle;}
 .signal-card .asof {font-size: 0.95rem; opacity: 0.75; text-align: right; margin-top: 4px;}
+.cond-row {display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px 0;}
+.cond {flex: 1 1 280px; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(128,128,128,0.28);
+       font-variant-numeric: tabular-nums; line-height: 1.35;}
+.cond .hd {display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; opacity: 0.85;}
+.cond .chip {font-size: 0.78rem; font-weight: 600; padding: 1px 8px; border-radius: 10px; color: #fff;}
+.cond .v {font-size: 1.15rem; font-weight: 600; margin-top: 2px;}
+.cond .v small {font-size: 0.82rem; font-weight: 400; opacity: 0.75; margin-left: 6px;}
 @media (max-width: 640px) {
     .signal-card .state, .signal-card .price {font-size: 2rem;}
     .signal-card .price, .signal-card .asof {text-align: left;}
@@ -95,6 +102,8 @@ LOD_CHAIN = {"D": [("D", 600), ("W", 2000), ("M", None)],
              "W": [("W", 800), ("M", None)],
              "M": [("M", None)]}
 TX_NAME_COLOR = "#FF9800"                 # 當月轉折：橘色階梯線
+IDX_COLOR = "#E8A33D"                     # 加權指數 K 棒：琥珀色（漲空心、跌實心），和 00631L、台指期區分
+IDX_BG = "rgba(232, 163, 61, 0.06)"        # 加權指數那張圖的淡底色
 MA_COLOR = "#29B6F6"                      # 加權指數 200 日線：藍色
 
 
@@ -130,7 +139,7 @@ def _layers(bars, base, labels):
 
 
 def build_chart(p, tx, gauge, g5, trades, tf="D"):
-    """四張圖共用同一條橫軸：00631L K 線、風控指標、台指期 K 線＋當月轉折、風險指標。tf：D／W／M。"""
+    """五張圖共用同一條橫軸：00631L K 線、風控指標、加權指數 K 線＋200 日線、台指期 K 線＋當月轉折、風險指標。tf：D／W／M。"""
     txt, grid = theme_colors()
     key = _key(p.index, tf)
     bars = _ohlc(p, key)
@@ -144,6 +153,10 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
     tkey = _key(t.index, tf)
     tbars = _ohlc(t, tkey).reindex(bars.index)
     tn = t["N"].groupby(tkey).last().reindex(bars.index)
+    ib = t[["IdxO", "IdxH", "IdxL", "IdxC"]].dropna().rename(columns={"IdxO": "Open", "IdxH": "High", "IdxL": "Low",
+                                                                      "IdxC": "Close"}) if "IdxC" in t else \
+        pd.DataFrame(columns=["Open", "High", "Low", "Close"], index=pd.DatetimeIndex([]), dtype=float)
+    ibars = _ohlc(ib, _key(ib.index, tf)).reindex(bars.index)
     tma = (t["MA200"] if "MA200" in t else pd.Series(np.nan, index=t.index)).groupby(tkey).last().reindex(bars.index)
     g = gauge.groupby(_key(gauge.index, tf)).last().reindex(bars.index) if len(gauge) else \
         pd.DataFrame(index=bars.index, columns=["DIF", "DIF_HI", "DIF_LO"], dtype=float)
@@ -154,7 +167,7 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
     else:
         r = pd.DataFrame(index=bars.index, columns=["g5_close", "g5_min"], dtype=float)
 
-    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.075, row_heights=ROW_HEIGHTS)
+    fig = make_subplots(rows=5, cols=1, shared_xaxes=True, vertical_spacing=0.075, row_heights=ROW_HEIGHTS)
     nohover = dict(hoverinfo="none")
     chain = LOD_CHAIN[tf]
     level = next(i for i, (_, mx) in enumerate(chain) if mx is None or n <= mx)
@@ -199,7 +212,19 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
     if not r["g5_close"].notna().any():
         fig.add_annotation(text="資料尚未送入", xref="x2 domain", yref="y2 domain", x=0.5, y=0.5, showarrow=False,
                            font=dict(color="#8d887f", size=13))
-    # 台指期 K 線＋當月轉折（第 3 張）：黑白 K 棒（漲空心、跌實心），顏色跟著深淺色主題
+    # 加權指數 K 線＋200 日線（第 3 張）：琥珀色 K 棒（漲空心、跌實心）＋淡底色，和 00631L、台指期區分
+    ki = []
+    for i, (lv, src) in enumerate(_layers(ibars, tf, labels).items()):
+        ki.append(len(fig.data))
+        fig.add_trace(go.Candlestick(
+            x=src["x"], open=src["o"], high=src["h"], low=src["l"], close=src["c"], name=f"TAIEX {lv}",
+            whiskerwidth=0, showlegend=False, visible=(i == level), **nohover,
+            increasing=dict(line=dict(color=IDX_COLOR, width=1), fillcolor="rgba(0,0,0,0)"),
+            decreasing=dict(line=dict(color=IDX_COLOR, width=1), fillcolor=IDX_COLOR)), row=3, col=1)
+    lines(tma, 3, line=dict(color=MA_COLOR, width=1.5), connectgaps=False)       # 加權指數 200 日線（週線、月線取該期最後一天的值）
+    fig.add_shape(type="rect", xref="x3 domain", yref="y3 domain", x0=0, x1=1, y0=0, y1=1, fillcolor=IDX_BG,
+                  line_width=0, layer="below")
+    # 台指期 K 線＋當月轉折（第 4 張）：黑白 K 棒（漲空心、跌實心），顏色跟著深淺色主題
     k3 = []
     for i, (lv, src) in enumerate(_layers(tbars, tf, labels).items()):
         k3.append(len(fig.data))
@@ -207,13 +232,12 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
             x=src["x"], open=src["o"], high=src["h"], low=src["l"], close=src["c"], name=f"TX {lv}",
             whiskerwidth=0, showlegend=False, visible=(i == level), **nohover,
             increasing=dict(line=dict(color=txt, width=1), fillcolor="rgba(0,0,0,0)"),
-            decreasing=dict(line=dict(color=txt, width=1), fillcolor=txt)), row=3, col=1)
-    lines(tn, 3, line=dict(color=TX_NAME_COLOR, width=1.5, shape="hv"))
-    lines(tma, 3, line=dict(color=MA_COLOR, width=1.5), connectgaps=False)       # 加權指數 200 日線（週線、月線取該期最後一天的值）
-    # 風險指標（第 4 張）
-    lines(g["DIF"], 4, line=dict(color="#e0b84a", width=1.3))
+            decreasing=dict(line=dict(color=txt, width=1), fillcolor=txt)), row=4, col=1)
+    lines(tn, 4, line=dict(color=TX_NAME_COLOR, width=1.5, shape="hv"))
+    # 風險指標（第 5 張）
+    lines(g["DIF"], 5, line=dict(color="#e0b84a", width=1.3))
     for col in ("DIF_HI", "DIF_LO"):
-        lines(g[col], 4, line=dict(color="#8d887f", width=0.9, dash="dash"))
+        lines(g[col], 5, line=dict(color="#8d887f", width=0.9, dash="dash"))
     # 持有期間底色
     pos = {d: i for i, d in enumerate(bars.index)}
     lo, hi = p.index[0], p.index[-1]
@@ -227,7 +251,7 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
             continue
         fig.add_vrect(x0=labels[a], x1=labels[b], fillcolor=PROFIT_FILL if trd.ret > 0 else LOSS_FILL,
                       layer="below", line_width=0, row=1, col=1)
-    doms = {row: list(fig.layout["yaxis" + ("" if row == 1 else str(row))].domain) for row in (1, 2, 3, 4)}
+    doms = {row: list(fig.layout["yaxis" + ("" if row == 1 else str(row))].domain) for row in (1, 2, 3, 4, 5)}
     # 橫軸用「K 棒序號」當刻度（類別軸）：週末與休市日本來就不存在，不需要 Plotly 的 rangebreaks。
     # 每張圖都顯示日期刻度。
     fig.update_xaxes(type="category", categoryorder="array", categoryarray=labels, range=[-0.5, n - 0.5],
@@ -237,17 +261,19 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
     fig.update_layout(height=CHART_HEIGHT, margin=dict(l=8, r=8, t=8, b=30),
                       dragmode="pan", hovermode=False, showlegend=False, paper_bgcolor="rgba(0,0,0,0)",
                       plot_bgcolor="rgba(0,0,0,0)", font=dict(color=txt))
-    for k in ("", "2", "3", "4"):
+    for k in ("", "2", "3", "4", "5"):
         fig.layout["xaxis" + k].rangeslider = dict(visible=False)
     data = {
         "d": labels,
         "o": _clean(bars["Open"]), "h": _clean(bars["High"]), "l": _clean(bars["Low"]), "c": _clean(bars["Close"]),
         "to": _clean(tbars["Open"], 0), "th": _clean(tbars["High"], 0), "tl": _clean(tbars["Low"], 0),
         "tc": _clean(tbars["Close"], 0), "n": _clean(tn, 0), "ma": _clean(tma, 0),
+        "io": _clean(ibars["Open"], 0), "ih": _clean(ibars["High"], 0), "il": _clean(ibars["Low"], 0),
+        "ic": _clean(ibars["Close"], 0),
         "dif": _clean(g["DIF"], 0), "hi": _clean(g["DIF_HI"], 0), "lo": _clean(g["DIF_LO"], 0),
         "g5": _clean(r["g5_close"]),
         "lay": {"names": [TF_NAME[lv] for lv, _ in chain], "max": [mx for _, mx in chain], "k3": k3, "cur": level,
-                "groups": [[k1[i], k3[i]] + groups[i] for i in range(len(chain))]},
+                "groups": [[k1[i], ki[i], k3[i]] + groups[i] for i in range(len(chain))]},
         "dom": doms,
     }
     return fig, data, txt
@@ -261,7 +287,7 @@ CHART_HTML = """
 #box.touch, #box.touch * {touch-action: pan-y !important}
 .ov {position:absolute;pointer-events:none;z-index:5}
 .lbl {font:12px/1.3 'Source Sans Pro',sans-serif;font-variant-numeric:tabular-nums}
-#l2, #l3, #l4 {transform:translateY(-100%)}      /* 手機上文字太長會換行，往上長，不蓋到圖 */
+#l2, #l3, #l4, #l5 {transform:translateY(-100%)}      /* 手機上文字太長會換行，往上長，不蓋到圖 */
 #vline {top:0;width:0;border-left:1px dotted;display:none}
 .dtag {font:11px 'Source Sans Pro',sans-serif;padding:1px 5px;border-radius:3px;display:none;transform:translateX(-50%);white-space:nowrap;font-variant-numeric:tabular-nums}
 </style>
@@ -269,14 +295,14 @@ CHART_HTML = """
 <div id="box">
 __PLOT__
 <div id="vline" class="ov"></div>
-<div id="l1" class="ov lbl"></div><div id="t1" class="ov dtag"></div><div id="t2" class="ov dtag"></div><div id="t3" class="ov dtag"></div><div id="t4" class="ov dtag"></div><div id="l2" class="ov lbl"></div><div id="l3" class="ov lbl"></div><div id="l4" class="ov lbl"></div>
+<div id="l1" class="ov lbl"></div><div id="t1" class="ov dtag"></div><div id="t2" class="ov dtag"></div><div id="t3" class="ov dtag"></div><div id="t4" class="ov dtag"></div><div id="t5" class="ov dtag"></div><div id="l2" class="ov lbl"></div><div id="l3" class="ov lbl"></div><div id="l4" class="ov lbl"></div><div id="l5" class="ov lbl"></div>
 </div>
 <script>
-// 滑鼠移動時只改文字層（十字線、K 線資訊、三張副圖的數值），不呼叫 Plotly.relayout，圖表不重畫。
+// 滑鼠移動時只改文字層（十字線、K 線資訊、四張副圖的數值），不呼叫 Plotly.relayout，圖表不重畫。
 var D = __DATA__, UPC = "__UP__", DNC = "__DOWN__";
 var gd = document.getElementById("pc"), box = document.getElementById("box"), ix = {};
-var vline = document.getElementById("vline"), L = {1: document.getElementById("l1"), 2: document.getElementById("l2"), 3: document.getElementById("l3"), 4: document.getElementById("l4")};
-var T = {1: document.getElementById("t1"), 2: document.getElementById("t2"), 3: document.getElementById("t3"), 4: document.getElementById("t4")};
+var vline = document.getElementById("vline"), L = {1: document.getElementById("l1"), 2: document.getElementById("l2"), 3: document.getElementById("l3"), 4: document.getElementById("l4"), 5: document.getElementById("l5")};
+var T = {1: document.getElementById("t1"), 2: document.getElementById("t2"), 3: document.getElementById("t3"), 4: document.getElementById("t4"), 5: document.getElementById("t5")};
 D.d.forEach(function (s, i) { ix[s] = i; });
 function f(v, n) { return v === null ? "—" : Number(v).toLocaleString("en-US", {minimumFractionDigits: n, maximumFractionDigits: n}); }
 function size() {
@@ -285,16 +311,16 @@ function size() {
 }
 function place() {            // 依目前圖表尺寸擺好標籤與十字線的位置（縮放視窗時也會重算）
   var s = size();
-  [2, 3, 4].forEach(function (r) {
+  [2, 3, 4, 5].forEach(function (r) {
     L[r].style.left = s.l + "px"; L[r].style.maxWidth = s.w + "px";
     L[r].style.top = (s.t + (1 - D.dom[r][1]) * s.h - 3) + "px";
   });
   L[1].style.left = (s.l + 6) + "px"; L[1].style.top = (s.t + 4) + "px";
   vline.style.top = s.t + "px"; vline.style.height = s.h + "px";
-  [1, 2, 3, 4].forEach(function (r) { T[r].style.top = (s.t + (1 - D.dom[r][0]) * s.h + 3) + "px"; });
+  [1, 2, 3, 4, 5].forEach(function (r) { T[r].style.top = (s.t + (1 - D.dom[r][0]) * s.h + 3) + "px"; });
 }
 function tags(px, i) {          // 每張圖下方的日期刻度上，顯示對齊線所在的日期
-  [1, 2, 3, 4].forEach(function (r) {
+  [1, 2, 3, 4, 5].forEach(function (r) {
     if (px === null) { T[r].style.display = "none"; return; }
     T[r].textContent = D.d[i]; T[r].style.left = px + "px"; T[r].style.display = "block";
   });
@@ -308,10 +334,11 @@ function show(i) {
     '<span style="opacity:.65">' + D.d[i] + '</span>　開 ' + f(D.o[i], 2) + '　高 ' + f(D.h[i], 2) + '　低 ' + f(D.l[i], 2) +
     '　收 <span style="color:' + col + '">' + f(D.c[i], 2) + '（' + (chg >= 0 ? "+" : "") + f(chg, 2) + '%）</span>';
   L[2].textContent = "風控指標　" + (D.g5[i] === null ? "—" : f(D.g5[i], 2));
-  L[3].textContent = "台指期　開 " + f(D.to[i], 0) + "　高 " + f(D.th[i], 0) + "　低 " + f(D.tl[i], 0) +
-                     "　收 " + f(D.tc[i], 0) + "　｜　當月轉折（橘）" + f(D.n[i], 0) +
-                     "　200 日線（藍）" + f(D.ma[i], 0);
-  L[4].textContent = "風險指標　" + f(D.dif[i], 0);
+  L[3].textContent = "加權指數　開 " + f(D.io[i], 0) + "　高 " + f(D.ih[i], 0) + "　低 " + f(D.il[i], 0) +
+                     "　收 " + f(D.ic[i], 0) + "　｜　200 日線（藍）" + f(D.ma[i], 0);
+  L[4].textContent = "台指期　開 " + f(D.to[i], 0) + "　高 " + f(D.th[i], 0) + "　低 " + f(D.tl[i], 0) +
+                     "　收 " + f(D.tc[i], 0) + "　｜　當月轉折（橘）" + f(D.n[i], 0);
+  L[5].textContent = "風險指標　" + f(D.dif[i], 0);
 }
 // 滑鼠位置 → 第幾根 K 棒：直接用橫軸換算（Plotly 內建的滑鼠提示已關閉，它對 3,000 根 K 棒非常耗時）
 var mouse = null, queued = false;
@@ -396,7 +423,7 @@ function touchEnd(e) {
 box.addEventListener("touchend", touchEnd, {capture: true});
 box.addEventListener("touchcancel", touchEnd, {capture: true});
 gd.on("plotly_afterplot", place);
-// 拖曳、縮放停下來 0.15 秒後，上面三張圖的縱軸自動貼合目前看得到的資料（只重畫一次）
+// 拖曳、縮放停下來 0.15 秒後，K 線與風險指標的縱軸自動貼合目前看得到的資料（只重畫一次）
 var fitTimer = null, fitting = false;
 function span(arrs, a, b) {
   var lo = Infinity, hi = -Infinity;
@@ -405,13 +432,15 @@ function span(arrs, a, b) {
   var pad = (hi - lo) * 0.06 || Math.abs(hi) * 0.02 || 1;
   return [lo - pad, hi + pad];
 }
-function yFit(r0, r1) {        // 回傳三張圖貼合 [r0, r1] 這段可見資料的縱軸範圍
+function yFit(r0, r1) {        // 回傳四張圖貼合 [r0, r1] 這段可見資料的縱軸範圍
   var n = D.d.length, a = Math.max(0, Math.ceil(r0)), b = Math.min(n - 1, Math.floor(r1)), u = {};
   if (b < a) return u;
-  var y1 = span([D.l, D.h], a, b), y3 = span([D.tl, D.th, D.n, D.ma], a, b), y4 = span([D.dif, D.hi, D.lo], a, b);
+  var y1 = span([D.l, D.h], a, b), y3 = span([D.il, D.ih, D.ma], a, b), y4 = span([D.tl, D.th, D.n], a, b),
+      y5 = span([D.dif, D.hi, D.lo], a, b);
   if (y1) { y1[0] = Math.min(y1[0], y1[0] * 0.985); u["yaxis.range"] = y1; }   // 留位置給買賣三角形
   if (y3) u["yaxis3.range"] = y3;                                                  // 風控指標（第 2 張）固定 10～90
   if (y4) u["yaxis4.range"] = y4;
+  if (y5) u["yaxis5.range"] = y5;
   return u;
 }
 var LAY = D.lay, curLv = LAY.cur;
@@ -452,18 +481,18 @@ function applyTheme() {
   var lum = 0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2];
   var grid = lum > 128 ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.08)", u = {"font.color": col};
   document.getElementById("strip").style.color = col;
-  [1, 2, 3, 4].forEach(function (r) { L[r].style.color = col; });
+  [1, 2, 3, 4, 5].forEach(function (r) { L[r].style.color = col; });
   L[1].style.opacity = 0.7;
   vline.style.borderColor = col;
-  ["", "2", "3", "4"].forEach(function (k) {
+  ["", "2", "3", "4", "5"].forEach(function (k) {
     u["xaxis" + k + ".tickfont.color"] = col; u["xaxis" + k + ".gridcolor"] = grid;
     u["yaxis" + k + ".tickfont.color"] = col; u["yaxis" + k + ".gridcolor"] = grid;
   });
   var narrow = gd.clientWidth < 560;      // 手機寬度：日期刻度減少，避免互相重疊
-  ["", "2", "3", "4"].forEach(function (k) { u["xaxis" + k + ".nticks"] = narrow ? 4 : 8; });
+  ["", "2", "3", "4", "5"].forEach(function (k) { u["xaxis" + k + ".nticks"] = narrow ? 4 : 8; });
   if (TOUCH) u["dragmode"] = false;   // 手機：一指不拖曳圖表（才能上下捲動網頁），改用兩指平移
   var panel = lum > 128 ? "rgba(30,30,30,0.92)" : "rgba(255,255,255,0.95)";
-  [1, 2, 3, 4].forEach(function (r) { T[r].style.color = col; T[r].style.background = panel; T[r].style.border = "1px solid " + grid; });
+  [1, 2, 3, 4, 5].forEach(function (r) { T[r].style.color = col; T[r].style.background = panel; T[r].style.border = "1px solid " + grid; });
   // 台指期黑白 K 棒：漲空心、跌實心，顏色＝文字色（深色主題白、淺色主題黑）
   Plotly.update(gd, {"increasing.line.color": col, "decreasing.line.color": col, "decreasing.fillcolor": col,
                      "increasing.fillcolor": "rgba(0,0,0,0)"}, u, LAY.k3);   // 只在載入時執行一次
@@ -540,7 +569,13 @@ r_, g_, b_ = int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16)
 last_tx = sig.index[-1]
 tx_today = last_tx == pd.Timestamp(D.today_tw())
 provisional = tx_today or not idx_ok
-state_html = f'{title}<span class="tag">暫定</span>' if provisional else title
+why = []
+if tx_today:
+    why.append(f"台指期 {last_tx:%Y-%m-%d} 的結算價是今天剛取得的，可能還沒定案")
+if not idx_ok:
+    why.append("加權指數還沒更新到這一天，200 日線沿用前一個交易日的狀態")
+tip = "；".join(why) + "。正式訊號以隔天早上的資料為準。"
+state_html = f'{title}<span class="tag" title="{tip}">暫定</span>' if provisional else title
 st.markdown(f"""
 <div class="signal-card" style="--accent: {accent}; --tint: rgba({r_}, {g_}, {b_}, 0.16);">
   <div class="state">{state_html}</div>
@@ -550,26 +585,21 @@ st.markdown(f"""
   </div>
 </div>
 """, unsafe_allow_html=True)
-if provisional:
-    why = []
-    if tx_today:
-        why.append(f"台指期 {last_tx:%Y-%m-%d} 的結算價是今天剛取得的，可能還沒定案")
-    if not idx_ok:
-        why.append("加權指數還沒更新到這一天，200 日線沿用前一個交易日的狀態")
-    st.caption("暫定：" + "；".join(why) + "。正式訊號以隔天早上的資料為準。")
 n_ok, ma_ok = sig["F0"].iat[-1] > 0, sig["IdxState"].iat[-1] > 0
-st.caption(f"持有條件（任一成立就持有，兩個都不成立才空手）：台指期在當月轉折之上［{'成立' if n_ok else '不成立'}］；"
-           f"加權指數在 200 日線之上［{'成立' if ma_ok else '不成立'}］。")
 
-c1, c2, c3 = st.columns(3)
-c1.metric("台指期收盤（結算價）", f"{sig['Close'].iat[-1]:,.0f}")
-c2.metric("當月轉折", f"{sig['N'].iat[-1]:,.0f}")
-c3.metric("距離轉折", f"{sig['Gap'].iat[-1]:+.2f}%", "在轉折之上" if n_ok else "在轉折之下", delta_color="off")
-d1, d2, d3 = st.columns(3)
-d1.metric("加權指數收盤", f"{sig['IdxClose'].iat[-1]:,.0f}")
-d2.metric("加權指數 200 日線", f"{sig['MA200'].iat[-1]:,.0f}")
-d3.metric("距離 200 日線", f"{sig['IdxGap'].iat[-1]:+.2f}%", "在 200 日線之上" if ma_ok else "在 200 日線之下",
-          delta_color="off")
+
+def cond_card(name, ok, val, ref_name, ref, gap):
+    chip = (f'<span class="chip" style="background:{UP}">之上</span>' if ok else
+            f'<span class="chip" style="background:{DOWN}">之下</span>')
+    return (f'<div class="cond"><div class="hd"><span>{name}</span>{chip}</div>'
+            f'<div class="v">{val:,.0f}<small>{ref_name} {ref:,.0f}｜{gap:+.2f}%</small></div></div>')
+
+
+st.markdown('<div class="cond-row">'
+            + cond_card("台指期 vs 當月轉折", n_ok, sig["Close"].iat[-1], "轉折", sig["N"].iat[-1], sig["Gap"].iat[-1])
+            + cond_card("加權指數 vs 200 日線", ma_ok, sig["IdxClose"].iat[-1], "200 日線", sig["MA200"].iat[-1],
+                        sig["IdxGap"].iat[-1])
+            + '</div>', unsafe_allow_html=True)
 
 
 @st.fragment
@@ -647,12 +677,13 @@ st.divider()
 with st.expander("說明"):
     st.markdown(f"""
 - 資料來源：FinMind（台指期逐日結算價、00631L 與加權指數日 K）。00631L 只做分割還原，不配息。
-- 策略：「台指期收盤在當月轉折之上」**或**「加權指數收盤在 200 日線之上」，任一成立就持有 00631L，兩個都不成立才空手。
-  200 日線算在加權指數上，不是算在 00631L 上。
+- 策略：「台指期收盤（結算價）在當月轉折之上」**或**「加權指數收盤在 200 日線之上」，任一成立就持有 00631L，兩個都不成立才空手。
+  200 日線算在加權指數上，不是算在 00631L 上。上方兩張小卡顯示這兩個條件目前在線的上方或下方。
+- 「暫定」：台指期當天結算價剛取得、可能還沒定案，或加權指數還沒更新到這一天（200 日線沿用前一個交易日的狀態）；正式訊號以隔天早上的資料為準。滑鼠移到「暫定」上可看原因。
 - 訊號在收盤後判定，下一個交易日 00631L 開盤成交；只做多、全額進出。
 - 成本：{costs.describe()}。績效已扣成本，空手時現金不計利息。
 - 資料每 2 小時自動更新；已結束年份的台指期資料長期保存，不重複下載。
 - K 線底色：淺紅＝該次交易獲利，淺綠＝虧損（持有中以最新收盤價計）。黃色三角＝買進，藍色三角＝賣出。
-- 圖表由上而下：00631L K 線、風控指標、台指期 K 線（漲空心、跌實心）＋當月轉折（橘色階梯線）＋加權指數 200 日線（藍線；週線、月線取該期最後一天的值）、風險指標。四張圖共用橫軸，可切換日線／週線／月線；滑鼠移上去時，四張圖會同時出現垂直虛線與日期。
+- 圖表由上而下：00631L K 線（紅漲綠跌）、風控指標、加權指數 K 線（琥珀色、淡底色；漲空心、跌實心）＋200 日線（藍線）、台指期 K 線（黑白；漲空心、跌實心）＋當月轉折（橘色階梯線）、風險指標。週線、月線的 200 日線與轉折取該期最後一天的值。五張圖共用橫軸，可切換日線／週線／月線；滑鼠移上去時，五張圖會同時出現垂直虛線與日期。
 - 風險指標、風控指標為參考指標，僅供對照，不構成投資建議。
 """)

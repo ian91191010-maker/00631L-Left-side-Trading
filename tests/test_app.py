@@ -196,7 +196,9 @@ def test_app_runs(fake_finmind):
     at.run()
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
-    assert len(at.metric) == 6                          # 轉折 3 個＋加權指數 200 日線 3 個
+    cards = [m.value for m in at.markdown if 'class="cond"' in m.value]
+    assert len(cards) == 1 and cards[0].count('class="cond"') == 2   # 兩張小卡：轉折、加權指數 200 日線
+    assert not at.caption or all("暫定" not in c.value for c in at.caption)
     for v in ["近 3 個月", "上市以來"]:                  # 切換圖表區間
         at.button_group[0].set_value(v).run()
         assert not at.exception
