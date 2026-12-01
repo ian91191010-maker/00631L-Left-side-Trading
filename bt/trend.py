@@ -40,6 +40,7 @@ def combine(sig, taiex, n=MA_DAYS):
       MA200    加權指數 200 日均線
       IdxState 指數狀態（1／0）
       IdxGap   指數距離均線的百分比
+      IdxO／IdxH／IdxL／IdxC  加權指數當天的開高低收（只給圖表用；指數還沒更新的日子是空值，不沿用前一天）
     並把 Target 換成「F0 或 IdxState」。指數資料比台指期晚更新時，沿用指數最後一天的狀態（網頁會標示暫定）。
     """
     close = taiex["Close"]
@@ -55,6 +56,8 @@ def combine(sig, taiex, n=MA_DAYS):
     out["MA200"] = on_sig(ma)
     out["IdxState"] = on_sig(state).fillna(0.0)
     out["IdxGap"] = (out["IdxClose"] / out["MA200"] - 1) * 100
+    for col, k in (("Open", "IdxO"), ("High", "IdxH"), ("Low", "IdxL"), ("Close", "IdxC")):
+        out[k] = (taiex[col] if col in taiex else close).reindex(sig.index)
     out["Target"] = np.maximum(out["F0"], out["IdxState"])
     return out
 
