@@ -249,7 +249,9 @@ def build_chart(p, tx, gauge, g5, trades, tf="D"):
         b = pos.get(_key(pd.DatetimeIndex([min(x1, hi)]), tf)[0])
         if a is None or b is None:
             continue
-        fig.add_vrect(x0=labels[a], x1=labels[b], fillcolor=PROFIT_FILL if trd.ret > 0 else LOSS_FILL,
+        # 進出場落在同一根 K 棒（週線、月線）時寬度會是 0，改用 K 棒序號塗滿那一根
+        x0, x1 = (a - 0.5, a + 0.5) if a == b else (labels[a], labels[b])
+        fig.add_vrect(x0=x0, x1=x1, fillcolor=PROFIT_FILL if trd.ret > 0 else LOSS_FILL,
                       layer="below", line_width=0, row=1, col=1)
     doms = {row: list(fig.layout["yaxis" + ("" if row == 1 else str(row))].domain) for row in (1, 2, 3, 4, 5)}
     # 橫軸用「K 棒序號」當刻度（類別軸）：週末與休市日本來就不存在，不需要 Plotly 的 rangebreaks。
@@ -568,10 +570,13 @@ title, accent = describe_state(sig)
 r_, g_, b_ = int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16)
 last_tx = sig.index[-1]
 tx_today = last_tx == pd.Timestamp(D.today_tw())
-provisional = tx_today or not idx_ok
+tx_behind = p.index[-1] > last_tx          # 00631L 已更新、台指期還沒：卡片上的訊號是前一天的
+provisional = tx_today or tx_behind or not idx_ok
 why = []
 if tx_today:
     why.append(f"台指期 {last_tx:%Y-%m-%d} 的結算價是今天剛取得的，可能還沒定案")
+if tx_behind:
+    why.append(f"台指期還沒更新到 {p.index[-1]:%Y-%m-%d}，目前顯示的是 {last_tx:%Y-%m-%d} 收盤後的訊號")
 if not idx_ok:
     why.append("加權指數還沒更新到這一天，200 日線沿用前一個交易日的狀態")
 tip = "；".join(why) + "。正式訊號以隔天早上的資料為準。"
@@ -679,7 +684,7 @@ with st.expander("說明"):
 - 資料來源：FinMind（台指期逐日結算價、00631L 與加權指數日 K）。00631L 只做分割還原，不配息。
 - 策略：「台指期收盤（結算價）在當月轉折之上」**或**「加權指數收盤在 200 日線之上」，任一成立就持有 00631L，兩個都不成立才空手。
   200 日線算在加權指數上，不是算在 00631L 上。上方兩張小卡顯示這兩個條件目前在線的上方或下方。
-- 「暫定」：台指期當天結算價剛取得、可能還沒定案，或加權指數還沒更新到這一天（200 日線沿用前一個交易日的狀態）；正式訊號以隔天早上的資料為準。滑鼠移到「暫定」上可看原因。
+- 「暫定」：台指期當天結算價剛取得、可能還沒定案，或台指期還沒更新到 00631L 的最新交易日，或加權指數還沒更新到這一天（200 日線沿用前一個交易日的狀態）；正式訊號以隔天早上的資料為準。滑鼠移到「暫定」上可看原因。
 - 訊號在收盤後判定，下一個交易日 00631L 開盤成交；只做多、全額進出。
 - 成本：{costs.describe()}。績效已扣成本，空手時現金不計利息。
 - 資料每 2 小時自動更新；已結束年份的台指期資料長期保存，不重複下載。
