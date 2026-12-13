@@ -198,7 +198,6 @@ def test_app_runs(fake_finmind):
     assert not at.error, [e.value for e in at.error]
     cards = [m.value for m in at.markdown if 'class="cond"' in m.value]
     assert len(cards) == 1 and cards[0].count('class="cond"') == 2   # 兩張小卡：轉折、加權指數 200 日線
-    assert not at.caption or all("暫定" not in c.value for c in at.caption)
     for v in ["近 3 個月", "上市以來"]:                  # 切換圖表區間
         at.button_group[0].set_value(v).run()
         assert not at.exception
@@ -209,3 +208,66 @@ def test_app_without_token_shows_setup_message():
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
     at.run()
     assert at.error and "Token" in at.error[0].value
+
+
+# ---------------------------------------------------------------- 「暫定」標籤（固定「今天」，結果不隨執行日期改變）
+def _run_app_on(monkeypatch, today):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    from bt import data as D
+    st.cache_data.clear()
+    monkeypatch.setattr(D, "today_tw", lambda: pd.Timestamp(today).date())
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.secrets["FINMIND_TOKEN"] = TOKEN
+    at.run()
+    st.cache_data.clear()
+    assert not at.exception, at.exception
+    cards = [m.value for m in at.markdown if 'class="signal-card"' in m.value]
+    assert len(cards) == 1
+    return cards[0]
+
+
+@pytest.mark.parametrize("today,shown", [("2025-06-12", True),     # 台指期最後一天就是今天
+                                         ("2025-06-14", False)])   # 週六看週五的資料
+def test_provisional_tag_follows_today(fake_finmind, monkeypatch, today, shown):
+    assert (">暫定</span>" in _run_app_on(monkeypatch, today)) == shown
+
+
+def test_provisional_tag_when_tx_is_behind_etf(fake_finmind, monkeypatch):
+    real = fake_rows
+
+    def tx_late(dataset, data_id, start, end):          # 台指期少最後一天，00631L 已經更新
+        rows = real(dataset, data_id, start, end)
+        if dataset == "TaiwanFuturesDaily":
+            rows = [r for r in rows if r["date"] < "2025-06-13"]
+        return rows
+
+    monkeypatch.setattr(sys.modules[__name__], "fake_rows", tx_late)
+    card = _run_app_on(monkeypatch, "2025-06-14")
+    assert ">暫定</span>" in card and "台指期還沒更新到 2025-06-13" in card
+
+
+# ---------------------------------------------------------------- 績效與圖表
+def test_max_drawdown_counts_initial_capital():
+    r = pd.Series([-0.10, 0.0, 0.0], index=pd.bdate_range("2024-01-01", periods=3))
+    assert F.stats(r)["最大回撤"] == pytest.approx(-10.0)
+
+
+def _chart_shading(tf, entry, exit_):
+    """只執行 app.py 的函式定義，回傳一筆交易畫出來的持有底色。"""
+    ns = {}
+    exec((ROOT / "app.py").read_text(encoding="utf-8").split("# ===== 介面 =====")[0], ns)
+    idx = pd.bdate_range("2024-01-01", periods=30)
+    p = pd.DataFrame({"Open": 10.0, "High": 11.0, "Low": 9.0, "Close": 10.0, "Entry": False, "Exit": False}, index=idx)
+    tx = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0, "N": 100.0}, index=idx)
+    trades = pd.DataFrame({"entry_date": [idx[entry]], "exit_date": [idx[exit_]], "ret": [1.0]})
+    fig = ns["build_chart"](p, tx, pd.DataFrame(columns=["DIF", "DIF_HI", "DIF_LO"], dtype=float), G.empty_g5(),
+                            trades, tf)[0]
+    rects = [s for s in fig.layout.shapes if s.xref == "x"]
+    assert len(rects) == 1
+    return rects[0].x0, rects[0].x1
+
+
+def test_shading_visible_when_trade_fits_in_one_bar():
+    assert _chart_shading("W", 1, 3) == (-0.5, 0.5)                    # 同一週進出場：塗滿那一根
+    assert _chart_shading("D", 1, 3) == ("2024-01-02", "2024-01-04")   # 跨多根的畫法不變
