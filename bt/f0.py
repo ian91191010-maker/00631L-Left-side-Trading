@@ -199,7 +199,7 @@ def stats(r, hold=None):
     eq = (1 + r).cumprod()
     yrs = (r.index[-1] - r.index[0]).days / 365.25
     cagr = eq.iat[-1] ** (1 / yrs) - 1
-    mdd = (eq / eq.cummax() - 1).min()
+    mdd = (eq / eq.cummax().clip(lower=1.0) - 1).min()        # 高點至少是起始資金 1.0
     return {"總報酬": (eq.iat[-1] - 1) * 100, "年化報酬": cagr * 100, "最大回撤": mdd * 100,
             "報酬回撤比": cagr / abs(mdd) if mdd < 0 else np.nan,
             "持有比例": np.nan if hold is None else float(np.mean(hold)) * 100}
